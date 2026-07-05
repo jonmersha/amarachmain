@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Amarach SACCO</title>
+    <meta name="theme-color" content="#0056b3" />
+    <meta name="description" content="Secure and Innovative Digital SACCO for Financial Empowerment" />
+    <link rel="icon" type="image/png" href="https://amarachsacco.com/static/logo.png" />
+    <link rel="apple-touch-icon" href="https://amarachsacco.com/static/logo.png" />
+  </head>
+  <body>
+    <script>
+      // Force unregister any existing service workers to clear PWA cache
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then(function(registrations) {
+          for(let registration of registrations) {
+            registration.unregister();
+          }
+        });
+      }
+    </script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

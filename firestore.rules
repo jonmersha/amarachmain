@@ -1,0 +1,290 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId} (Auth UID)
+    // Fields:
+    //   - uid: string (required)
+    //   - email: string (required, format: email)
+    //   - displayName: string (optional)
+    //   - photoURL: string (optional)
+    //   - role: string (required, enum: ['admin', 'staff', 'member'])
+    //   - phoneNumber: string (optional)
+    //   - address: string (optional)
+    //   - kycStatus: string (required, enum: ['pending', 'verified', 'rejected'])
+    //   - createdAt: timestamp (required)
+    //
+    // Collection: savings
+    // Document ID: {savingsId}
+    // Fields:
+    //   - userId: string (required, owner UID)
+    //   - balance: number (required, non-negative)
+    //   - type: string (required, enum: ['regular', 'fixed', 'education'])
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: loans
+    // Document ID: {loanId}
+    // Fields:
+    //   - userId: string (required, owner UID)
+    //   - amount: number (required, positive)
+    //   - purpose: string (required)
+    //   - status: string (required, enum: ['pending', 'approved', 'rejected', 'disbursed', 'repaid'])
+    //   - interestRate: number (required)
+    //   - durationMonths: int (required)
+    //   - appliedAt: timestamp (required)
+    //   - documents: list (optional, strings)
+    //
+    // Collection: transactions
+    // Document ID: {transactionId}
+    // Fields:
+    //   - userId: string (required, owner UID)
+    //   - amount: number (required)
+    //   - type: string (required, enum: ['deposit', 'withdrawal', 'loan_repayment', 'loan_disbursement'])
+    //   - description: string (optional)
+    //   - timestamp: timestamp (required)
+    //
+    // Collection: membershipApplications
+    // Document ID: {applicationId}
+    // Fields:
+    //   - userId: string (required, owner UID)
+    //   - fullName: string (required)
+    //   - email: string (required, format: email)
+    //   - phoneNumber: string (optional)
+    //   - address: string (optional)
+    //   - occupation: string (optional)
+    //   - monthlyIncome: number (optional)
+    //   - monthlySavingsGoal: number (optional)
+    //   - photoURL: string (optional, base64 or URL)
+    //   - idCardURL: string (optional, base64 or URL)
+    //   - guarantors: list (optional, objects)
+    //   - status: string (required, enum: ['pending', 'approved', 'rejected'])
+    //   - appliedAt: timestamp (required)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        ((exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin') ||
+         ((request.auth.token.email == "hirasoftwareaddis@gmail.com" || request.auth.token.email == "jonmersha@gmail.com") && request.auth.token.email_verified == true));
+    }
+
+    function isStaff() {
+      return isAuthenticated() && 
+        (isAdmin() || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'staff');
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasRequiredFields(['uid', 'email', 'role', 'kycStatus', 'createdAt']) &&
+             data.uid is string &&
+             isValidEmail(data.email) &&
+             data.role in ['admin', 'staff', 'member'] &&
+             data.kycStatus in ['pending', 'verified', 'rejected'] &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidSavings(data) {
+      return hasRequiredFields(['userId', 'balance', 'type', 'updatedAt']) &&
+             data.userId is string &&
+             data.balance is number && data.balance >= 0 &&
+             data.type in ['regular', 'fixed', 'education'] &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidLoan(data) {
+      return hasRequiredFields(['userId', 'amount', 'purpose', 'status', 'interestRate', 'durationMonths', 'appliedAt']) &&
+             data.userId is string &&
+             data.amount is number && data.amount > 0 &&
+             data.status in ['pending', 'approved', 'rejected', 'disbursed', 'repaid'] &&
+             data.appliedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return hasRequiredFields(['userId', 'amount', 'type', 'timestamp']) &&
+             data.userId is string &&
+             data.amount is number &&
+             data.type in ['deposit', 'withdrawal', 'loan_repayment', 'loan_disbursement'] &&
+             data.timestamp is timestamp;
+    }
+
+    function isValidMembershipApplication(data) {
+      return hasRequiredFields(['userId', 'fullName', 'email', 'status', 'appliedAt']) &&
+             data.userId == request.auth.uid &&
+             isValidEmail(data.email) &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             data.appliedAt is timestamp;
+    }
+
+    function isValidSupportMessage(data) {
+      return hasRequiredFields(['name', 'email', 'message', 'status', 'createdAt']) &&
+             data.name is string && data.name.size() > 0 &&
+             isValidEmail(data.email) &&
+             data.message is string && data.message.size() > 0 &&
+             data.status in ['unread', 'read', 'replied'] &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidPartner(data) {
+      return hasRequiredFields(['name', 'logoURL']) &&
+             data.name is string && data.name.size() > 0 &&
+             data.logoURL is string && data.logoURL.size() > 0;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    function isValidNotification(data) {
+      return hasRequiredFields(['userId', 'title', 'message', 'type', 'isRead', 'createdAt']) &&
+             data.userId is string &&
+             data.title is string &&
+             data.message is string &&
+             data.type is string &&
+             data.isRead is bool &&
+             data.createdAt is timestamp;
+    }
+
+    match /user_notifications/{notificationId} {
+      allow read: if isOwner(resource.data.userId);
+      allow create: if isStaff() && isValidNotification(request.resource.data);
+      allow update: if isOwner(resource.data.userId) && request.resource.data.userId == resource.data.userId;
+      allow delete: if isOwner(resource.data.userId) || isStaff();
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isStaff();
+      allow create: if isAuthenticated() && isValidUser(request.resource.data) && 
+                      request.resource.data.uid == request.auth.uid &&
+                      userId == request.auth.uid &&
+                      (request.resource.data.role == 'member' || isAdmin());
+      allow update: if isAuthenticated() && isValidUser(request.resource.data) && 
+                      (isOwner(userId) || isAdmin()) &&
+                      request.resource.data.uid == userId &&
+                      (request.resource.data.role == resource.data.role || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    match /savings/{savingsId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isStaff());
+      allow create: if isAuthenticated() && isValidSavings(request.resource.data) && 
+                      (request.resource.data.userId == request.auth.uid || isAdmin());
+      allow update: if isAuthenticated() && isValidSavings(request.resource.data) && 
+                      (resource.data.userId == request.auth.uid || isStaff());
+    }
+
+    match /loans/{loanId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isStaff());
+      allow create: if isAuthenticated() && isValidLoan(request.resource.data) && 
+                      request.resource.data.userId == request.auth.uid;
+      allow update: if isAuthenticated() && isValidLoan(request.resource.data) && 
+                      (isStaff() || (resource.data.userId == request.auth.uid && resource.data.status == 'pending'));
+    }
+
+    match /transactions/{transactionId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isStaff());
+      allow create: if isAuthenticated() && isValidTransaction(request.resource.data) && 
+                      (request.resource.data.userId == request.auth.uid || isStaff());
+      allow update: if false; // Transactions should be immutable
+      allow delete: if false;
+    }
+
+    match /page_visits/{visitId} {
+      allow read: if isStaff();
+      allow create: if true; // Allow clients to record visits
+      allow update, delete: if isAdmin();
+    }
+
+    match /membershipApplications/{applicationId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isStaff());
+      allow create: if isAuthenticated() && isValidMembershipApplication(request.resource.data);
+      allow update: if isStaff() || (isAuthenticated() && resource.data.userId == request.auth.uid && request.resource.data.status == resource.data.status);
+      allow delete: if isStaff();
+    }
+
+    match /config/settings {
+      allow read: if true; // Publicly readable
+      allow write: if isAdmin();
+    }
+
+    match /blog_presence/{blogId} {
+      allow read: if true;
+      allow write: if true; // Enable free write for active viewer presence logic
+    }
+
+    match /blog_comments/{commentId} {
+      allow read: if true;
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    match /contact_messages/{messageId} {
+      allow create: if isValidSupportMessage(request.resource.data);
+      allow read, update, delete: if isStaff();
+    }
+
+    match /chat_sessions/{sessionId} {
+      allow read: if isStaff() || isOwner(resource.data.userId);
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    match /partners/{allPaths=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /news_updates/{updateId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /jobs/{jobId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /ads/{adId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
